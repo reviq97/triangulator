@@ -846,7 +846,8 @@ namespace MonotonePolygonTriangulation
                 filePath: "triangulacja.svg",
                 polygon: polygon,
                 monotoneDiagonals: result.MonotoneDiagonals,
-                triangles: result.Triangles
+                triangles: result.Triangles,
+                vertexTypes: types
             );
 
             Console.WriteLine("Zapisano plik triangulacja.svg");
@@ -875,9 +876,10 @@ namespace MonotonePolygonTriangulation
             IReadOnlyList<Point2D> polygon,
             IReadOnlyList<Diagonal> monotoneDiagonals,
             IReadOnlyList<Triangle> triangles,
-            int width = 1000,
-            int height = 800,
-            int margin = 40)
+            IReadOnlyList<VertexType>? vertexTypes = null,
+            int width = 1200,
+            int height = 900,
+            int margin = 60)
         {
             if (polygon == null || polygon.Count < 3)
                 throw new ArgumentException("Wielokąt musi mieć co najmniej 3 wierzchołki.");
@@ -887,7 +889,6 @@ namespace MonotonePolygonTriangulation
             double minY = polygon.Min(p => p.Y);
             double maxY = polygon.Max(p => p.Y);
 
-            // uwzględnij też wierzchołki trójkątów
             foreach (var t in triangles)
             {
                 minX = Math.Min(minX, Math.Min(t.A.X, Math.Min(t.B.X, t.C.X)));
@@ -895,6 +896,12 @@ namespace MonotonePolygonTriangulation
                 minY = Math.Min(minY, Math.Min(t.A.Y, Math.Min(t.B.Y, t.C.Y)));
                 maxY = Math.Max(maxY, Math.Max(t.A.Y, Math.Max(t.B.Y, t.C.Y)));
             }
+
+            // mały zapas na osie i opisy
+            minX -= 1.0;
+            maxX += 1.0;
+            minY -= 1.0;
+            maxY += 1.0;
 
             double spanX = Math.Max(1e-9, maxX - minX);
             double spanY = Math.Max(1e-9, maxY - minY);
@@ -906,7 +913,7 @@ namespace MonotonePolygonTriangulation
             (double x, double y) Map(Point2D p)
             {
                 double sx = margin + (p.X - minX) * scale;
-                double sy = height - margin - (p.Y - minY) * scale; // odwrócenie osi Y pod SVG
+                double sy = height - margin - (p.Y - minY) * scale;
                 return (sx, sy);
             }
 
@@ -919,10 +926,10 @@ namespace MonotonePolygonTriangulation
             sb.AppendLine(@"  <rect width=""100%"" height=""100%"" fill=""white"" />");
             sb.AppendLine(@"  <g font-family=""Arial, Helvetica, sans-serif"">");
 
-            // Tytuł
-            sb.AppendLine($@"    <text x=""20"" y=""30"" font-size=""20"" fill=""black"">Triangulacja wielokąta</text>");
+            sb.AppendLine($@"    <text x=""20"" y=""35"" font-size=""20"" fill=""black"">Triangulacja wielokąta</text>");
 
-            // Najpierw trójkąty - cienko i półprzezroczysto
+            DrawGridAndAxes(sb, minX, maxX, minY, maxY, Map, F, width, height, margin);
+
             int triIndex = 1;
             foreach (var tri in triangles)
             {
@@ -934,14 +941,12 @@ namespace MonotonePolygonTriangulation
                     $@"    <polygon points=""{F(a.x)},{F(a.y)} {F(b.x)},{F(b.y)} {F(c.x)},{F(c.y)}"" " +
                     $@"fill=""#dbeafe"" fill-opacity=""0.35"" stroke=""#60a5fa"" stroke-width=""1.2"" />");
 
-                // środek ciężkości do podpisu
                 double cx = (a.x + b.x + c.x) / 3.0;
                 double cy = (a.y + b.y + c.y) / 3.0;
                 sb.AppendLine($@"    <text x=""{F(cx)}"" y=""{F(cy)}"" font-size=""12"" fill=""#1d4ed8"">T{triIndex}</text>");
                 triIndex++;
             }
 
-            // Przekątne monotoniczne
             foreach (var d in monotoneDiagonals)
             {
                 var p1 = Map(polygon[d.A]);
@@ -952,49 +957,161 @@ namespace MonotonePolygonTriangulation
                     $@"stroke=""#dc2626"" stroke-width=""2"" stroke-dasharray=""8,5"" />");
             }
 
-            // Obrys wielokąta
-            var polyPoints = polygon
-                .Select(p =>
-                {
-                    var q = Map(p);
-                    return $"{F(q.x)},{F(q.y)}";
-                });
+            var polyPoints = polygon.Select(p =>
+            {
+                var q = Map(p);
+                return $"{F(q.x)},{F(q.y)}";
+            });
 
             sb.AppendLine(
                 $@"    <polygon points=""{string.Join(" ", polyPoints)}"" fill=""none"" stroke=""black"" stroke-width=""3"" />");
 
-            // Wierzchołki + numery
             for (int i = 0; i < polygon.Count; i++)
             {
                 var p = Map(polygon[i]);
 
                 sb.AppendLine($@"    <circle cx=""{F(p.x)}"" cy=""{F(p.y)}"" r=""4.5"" fill=""black"" />");
+
+                string label = vertexTypes != null && i < vertexTypes.Count
+                    ? $"v{i} [{ShortType(vertexTypes[i])}]"
+                    : $"v{i}";
+
                 sb.AppendLine(
-                    $@"    <text x=""{F(p.x + 8)}"" y=""{F(p.y - 8)}"" font-size=""14"" fill=""black"">v{i}</text>");
+                    $@"    <text x=""{F(p.x + 8)}"" y=""{F(p.y - 8)}"" font-size=""14"" fill=""black"">{label}</text>");
             }
 
-            // Legenda
-            int lx = width - 260;
-            int ly = 40;
-            sb.AppendLine($@"    <rect x=""{lx}"" y=""{ly}"" width=""220"" height=""110"" fill=""white"" stroke=""#999"" />");
-            sb.AppendLine($@"    <text x=""{lx + 12}"" y=""{ly + 22}"" font-size=""15"" fill=""black"">Legenda</text>");
+            DrawLegend(sb, width);
 
-            sb.AppendLine(
-                $@"    <line x1=""{lx + 12}"" y1=""{ly + 42}"" x2=""{lx + 52}"" y2=""{ly + 42}"" stroke=""black"" stroke-width=""3"" />");
-            sb.AppendLine($@"    <text x=""{lx + 60}"" y=""{ly + 47}"" font-size=""13"" fill=""black"">obrys wielokąta</text>");
-
-            sb.AppendLine(
-                $@"    <line x1=""{lx + 12}"" y1=""{ly + 68}"" x2=""{lx + 52}"" y2=""{ly + 68}"" stroke=""#dc2626"" stroke-width=""2"" stroke-dasharray=""8,5"" />");
-            sb.AppendLine($@"    <text x=""{lx + 60}"" y=""{ly + 73}"" font-size=""13"" fill=""black"">przekątne monotoniczne</text>");
-
-            sb.AppendLine(
-                $@"    <rect x=""{lx + 12}"" y=""{ly + 84}"" width=""40"" height=""14"" fill=""#dbeafe"" fill-opacity=""0.35"" stroke=""#60a5fa"" />");
-            sb.AppendLine($@"    <text x=""{lx + 60}"" y=""{ly + 96}"" font-size=""13"" fill=""black"">trójkąty triangulacji</text>");
+            if (vertexTypes != null)
+                DrawVertexTypesList(sb, vertexTypes, width);
 
             sb.AppendLine(@"  </g>");
             sb.AppendLine(@"</svg>");
 
             File.WriteAllText(filePath, sb.ToString(), Encoding.UTF8);
+        }
+
+        private static void DrawGridAndAxes(
+            StringBuilder sb,
+            double minX,
+            double maxX,
+            double minY,
+            double maxY,
+            Func<Point2D, (double x, double y)> map,
+            Func<double, string> F,
+            int width,
+            int height,
+            int margin)
+        {
+            int startX = (int)Math.Floor(minX);
+            int endX = (int)Math.Ceiling(maxX);
+            int startY = (int)Math.Floor(minY);
+            int endY = (int)Math.Ceiling(maxY);
+
+            // siatka pionowa
+            for (int x = startX; x <= endX; x++)
+            {
+                var p1 = map(new Point2D(x, minY));
+                var p2 = map(new Point2D(x, maxY));
+
+                sb.AppendLine(
+                    $@"    <line x1=""{F(p1.x)}"" y1=""{F(p1.y)}"" x2=""{F(p2.x)}"" y2=""{F(p2.y)}"" " +
+                    $@"stroke=""#e5e7eb"" stroke-width=""1"" />");
+
+                var labelPos = map(new Point2D(x, 0));
+                sb.AppendLine(
+                    $@"    <text x=""{F(labelPos.x + 2)}"" y=""{F(height - margin + 20)}"" font-size=""11"" fill=""#666"">{x}</text>");
+            }
+
+            // siatka pozioma
+            for (int y = startY; y <= endY; y++)
+            {
+                var p1 = map(new Point2D(minX, y));
+                var p2 = map(new Point2D(maxX, y));
+
+                sb.AppendLine(
+                    $@"    <line x1=""{F(p1.x)}"" y1=""{F(p1.y)}"" x2=""{F(p2.x)}"" y2=""{F(p2.y)}"" " +
+                    $@"stroke=""#e5e7eb"" stroke-width=""1"" />");
+
+                var labelPos = map(new Point2D(0, y));
+                sb.AppendLine(
+                    $@"    <text x=""{F(margin - 28)}"" y=""{F(labelPos.y - 2)}"" font-size=""11"" fill=""#666"">{y}</text>");
+            }
+
+            // oś X jeśli wpada w zakres
+            if (minY <= 0 && maxY >= 0)
+            {
+                var a = map(new Point2D(minX, 0));
+                var b = map(new Point2D(maxX, 0));
+                sb.AppendLine(
+                    $@"    <line x1=""{F(a.x)}"" y1=""{F(a.y)}"" x2=""{F(b.x)}"" y2=""{F(b.y)}"" " +
+                    $@"stroke=""#888"" stroke-width=""2"" />");
+                sb.AppendLine($@"    <text x=""{F(b.x - 15)}"" y=""{F(b.y - 8)}"" font-size=""14"" fill=""#555"">X</text>");
+            }
+
+            // oś Y jeśli wpada w zakres
+            if (minX <= 0 && maxX >= 0)
+            {
+                var a = map(new Point2D(0, minY));
+                var b = map(new Point2D(0, maxY));
+                sb.AppendLine(
+                    $@"    <line x1=""{F(a.x)}"" y1=""{F(a.y)}"" x2=""{F(b.x)}"" y2=""{F(b.y)}"" " +
+                    $@"stroke=""#888"" stroke-width=""2"" />");
+                sb.AppendLine($@"    <text x=""{F(b.x + 8)}"" y=""{F(b.y + 15)}"" font-size=""14"" fill=""#555"">Y</text>");
+            }
+        }
+
+        private static void DrawLegend(StringBuilder sb, int width)
+        {
+            int lx = width - 320;
+            int ly = 40;
+
+            sb.AppendLine($@"    <rect x=""{lx}"" y=""{ly}"" width=""260"" height=""150"" fill=""white"" stroke=""#999"" />");
+            sb.AppendLine($@"    <text x=""{lx + 12}"" y=""{ly + 24}"" font-size=""16"" fill=""black"">Legenda</text>");
+
+            sb.AppendLine(
+                $@"    <line x1=""{lx + 12}"" y1=""{ly + 44}"" x2=""{lx + 56}"" y2=""{ly + 44}"" stroke=""black"" stroke-width=""3"" />");
+            sb.AppendLine($@"    <text x=""{lx + 68}"" y=""{ly + 49}"" font-size=""13"" fill=""black"">obrys wielokąta</text>");
+
+            sb.AppendLine(
+                $@"    <line x1=""{lx + 12}"" y1=""{ly + 74}"" x2=""{lx + 56}"" y2=""{ly + 74}"" stroke=""#dc2626"" stroke-width=""2"" stroke-dasharray=""8,5"" />");
+            sb.AppendLine($@"    <text x=""{lx + 68}"" y=""{ly + 79}"" font-size=""13"" fill=""black"">przekątne monotoniczne</text>");
+
+            sb.AppendLine(
+                $@"    <rect x=""{lx + 12}"" y=""{ly + 92}"" width=""40"" height=""16"" fill=""#dbeafe"" fill-opacity=""0.35"" stroke=""#60a5fa"" />");
+            sb.AppendLine($@"    <text x=""{lx + 68}"" y=""{ly + 105}"" font-size=""13"" fill=""black"">trójkąty triangulacji</text>");
+
+            sb.AppendLine($@"    <text x=""{lx + 12}"" y=""{ly + 132}"" font-size=""13"" fill=""black"">opis wierzchołka: v3 [Split]</text>");
+        }
+
+        public static string ShortType(VertexType t) => t switch
+        {
+            VertexType.Start => "S",
+            VertexType.End => "E",
+            VertexType.Split => "Sp",
+            VertexType.Merge => "M",
+            VertexType.Regular => "R",
+            _ => "?"
+        };
+
+        private static void DrawVertexTypesList(
+    StringBuilder sb,
+    IReadOnlyList<VertexType> vertexTypes,
+    int width)
+        {
+            int lx = width - 320;
+            int ly = 210; // pod legendą
+
+            sb.AppendLine($@"    <text x=""{lx + 12}"" y=""{ly}"" font-size=""15"" fill=""black"">Typy wierzchołków</text>");
+
+            int lineHeight = 16;
+
+            for (int i = 0; i < vertexTypes.Count; i++)
+            {
+                sb.AppendLine(
+                    $@"    <text x=""{lx + 12}"" y=""{ly + 20 + i * lineHeight}"" font-size=""13"" fill=""black"">" +
+                    $"v{i} – {vertexTypes[i]}</text>");
+            }
         }
     }
 }
